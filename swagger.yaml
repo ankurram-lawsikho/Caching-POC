@@ -1,0 +1,686 @@
+openapi: 3.0.3
+info:
+  title: Multi-Level Caching POC API
+  description: |
+    A comprehensive demonstration of how caching improves performance and scalability by implementing a multi-level caching strategy.
+    
+    ## Caching Strategy
+    This API implements a 3-tier caching strategy:
+    1. **Level 1**: In-Memory Cache (node-cache) - Fastest access
+    2. **Level 2**: Distributed Cache (Redis) - Shared across instances  
+    3. **Level 3**: Data Source - Slow external API with 2-3 second delay
+    
+    ## Cache Stampede Prevention (Two Types)
+    - **Lock-and-Populate**: Only one request fetches fresh data while others wait (`/cache/lock-and-populate` endpoint)
+    - **Stale-While-Revalidate**: Serve stale data immediately while refreshing in background (`/data/stale-while-revalidate` endpoint)
+    
+    ## Features
+    - Multi-level caching with fallback strategy
+    - Cache hit/miss logging with detailed statistics
+    - Two types of cache stampede prevention techniques
+    - Performance testing and monitoring endpoints
+  version: 1.0.0
+  contact:
+    name: Caching POC
+    email: support@example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3000
+    description: Development server
+  - url: https://api.example.com
+    description: Production server
+
+tags:
+  - name: Health
+    description: Health check and system status
+  - name: Data
+    description: Data retrieval with caching strategies
+  - name: Cache Management
+    description: Cache operations and management
+  - name: Statistics
+    description: Performance metrics and cache statistics
+  - name: Configuration
+    description: Cache configuration and simulation settings
+  - name: Testing
+    description: Performance testing endpoints
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Returns the health status of the API and connected services
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: "2024-01-15T10:30:00.000Z"
+                  uptime:
+                    type: number
+                    description: Server uptime in seconds
+                    example: 3600.5
+                  redis:
+                    type: string
+                    enum: [connected, disconnected]
+                    example: connected
+
+  /data:
+    get:
+      tags:
+        - Data
+      summary: Get data with multi-level caching
+      description: |
+        Retrieves data using a multi-level caching strategy:
+        1. First checks in-memory cache
+        2. Then checks Redis cache
+        3. Finally fetches from slow external source
+        
+        Subsequent requests will be served from cache for improved performance.
+      responses:
+        '200':
+          description: Data retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /data/stale-while-revalidate:
+    get:
+      tags:
+        - Data
+      summary: Get data with stale-while-revalidate cache stampede prevention
+      description: |
+        Retrieves data using the stale-while-revalidate technique for cache stampede prevention.
+        This is the second type of cache stampede prevention method:
+        
+        **Stale-While-Revalidate Process:**
+        - Serves stale data immediately if available (fast response)
+        - Triggers background refresh when data is stale (>80% of TTL)
+        - Improves perceived performance by serving cached data while refreshing
+        - Provides eventual consistency rather than immediate consistency
+        
+        **Use Case**: High-traffic scenarios where immediate response is more important than data freshness
+      responses:
+        '200':
+          description: Data retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      strategy:
+                        type: string
+                        example: stale-while-revalidate
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cache/lock-and-populate:
+    post:
+      tags:
+        - Cache Management
+      summary: Lock-and-populate cache stampede prevention
+      description: |
+        Refreshes the cache for a specific key using the lock-and-populate technique
+        to prevent cache stampede. This is a specific method of cache stampede prevention
+        where only one request fetches fresh data while others wait for the result.
+        
+        **Lock-and-Populate Process:**
+        1. First request acquires a lock and fetches fresh data
+        2. Subsequent requests wait for the lock to be released
+        3. Fresh data is populated into cache
+        4. Lock is released and waiting requests get the fresh data
+        5. Prevents multiple simultaneous expensive operations
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  description: Cache key to refresh
+                  default: posts
+                  example: posts
+                ttl:
+                  type: integer
+                  description: Time to live in seconds
+                  default: 300
+                  example: 300
+      responses:
+        '200':
+          description: Cache refreshed successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      message:
+                        type: string
+                        example: Cache successfully refreshed using lock-and-populate
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cache/{key}:
+    delete:
+      tags:
+        - Cache Management
+      summary: Clear specific cache entry
+      description: Removes a specific cache entry from both memory and Redis caches
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: Cache key to clear
+          schema:
+            type: string
+            example: posts
+      responses:
+        '200':
+          description: Cache cleared successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Cache cleared for key: posts
+                  timestamp:
+                    type: string
+                    format: date-time
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cache:
+    delete:
+      tags:
+        - Cache Management
+      summary: Clear all caches
+      description: Removes all cache entries from both memory and Redis caches
+      responses:
+        '200':
+          description: All caches cleared successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: All caches cleared
+                  timestamp:
+                    type: string
+                    format: date-time
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /stats:
+    get:
+      tags:
+        - Statistics
+      summary: Get cache statistics and performance metrics
+      description: Returns comprehensive cache statistics including hit rates, miss counts, and performance metrics
+      responses:
+        '200':
+          description: Statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /config/memory-failure-rate:
+    post:
+      tags:
+        - Configuration
+      summary: Configure memory cache failure simulation rate
+      description: |
+        Sets the probability of memory cache failure simulation (0.0 to 1.0).
+        This helps demonstrate the multi-level caching fallback strategy by
+        simulating real-world memory cache issues that would cause fallback to Redis.
+        
+        - 0.0 = No failures (memory cache always works)
+        - 0.3 = 30% chance of memory cache failure (default)
+        - 1.0 = Memory cache always fails (always falls back to Redis)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rate
+              properties:
+                rate:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+                  description: Failure rate between 0.0 and 1.0
+                  example: 0.5
+      responses:
+        '200':
+          description: Memory cache failure rate configured successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Memory cache failure rate set to 50.0%
+                  currentRate:
+                    type: number
+                    description: Current configured failure rate
+                    example: 0.5
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: Invalid rate value
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /test/performance:
+    get:
+      tags:
+        - Testing
+      summary: Run performance test
+      description: |
+        Executes a performance test with multiple concurrent requests to demonstrate
+        caching effectiveness. Shows response times and cache hit distribution.
+      parameters:
+        - name: requests
+          in: query
+          required: false
+          description: Number of requests to make
+          schema:
+            type: integer
+            default: 10
+            minimum: 1
+            maximum: 100
+            example: 20
+        - name: concurrent
+          in: query
+          required: false
+          description: Number of concurrent requests
+          schema:
+            type: integer
+            default: 5
+            minimum: 1
+            maximum: 20
+            example: 10
+      responses:
+        '200':
+          description: Performance test completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerformanceTestResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    DataResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          description: The actual data retrieved
+          properties:
+            id:
+              type: string
+              example: data_1705312200000
+            timestamp:
+              type: string
+              format: date-time
+              example: "2024-01-15T10:30:00.000Z"
+            source:
+              type: string
+              enum: [memory cache, redis cache, external api, external api (refreshed), memory cache (stale)]
+              description: The actual cache source that served the data
+              example: memory cache
+            cacheSource:
+              type: string
+              enum: [memory, redis, source, refreshed, memory_stale_revalidate]
+              description: Technical cache level identifier
+              example: memory
+            cachedAt:
+              type: string
+              format: date-time
+              description: When the data was cached
+              example: "2024-01-15T10:30:01.000Z"
+            requestCount:
+              type: integer
+              description: Number of requests made to data source
+              example: 1
+            posts:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    example: 1
+                  title:
+                    type: string
+                    example: "Sample Post Title"
+                  body:
+                    type: string
+                    example: "Sample post content..."
+            metadata:
+              type: object
+              properties:
+                totalPosts:
+                  type: integer
+                  example: 100
+                fetchTime:
+                  type: string
+                  example: "2500ms"
+        source:
+          type: string
+          enum: [memory, redis, source, refreshed, memory_stale_revalidate]
+          description: Cache level that served the data
+          example: memory
+        responseTime:
+          type: integer
+          description: Response time in milliseconds
+          example: 5
+        totalResponseTime:
+          type: integer
+          description: Total response time including processing
+          example: 8
+        stats:
+          $ref: '#/components/schemas/CacheStats'
+        timestamp:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+    CacheStats:
+      type: object
+      properties:
+        memoryHits:
+          type: integer
+          description: Number of memory cache hits
+          example: 45
+        memoryMisses:
+          type: integer
+          description: Number of memory cache misses
+          example: 5
+        memoryCacheFailures:
+          type: integer
+          description: Number of simulated memory cache failures
+          example: 15
+        redisHits:
+          type: integer
+          description: Number of Redis cache hits
+          example: 18
+        redisMisses:
+          type: integer
+          description: Number of Redis cache misses
+          example: 2
+        sourceFetches:
+          type: integer
+          description: Number of requests to data source
+          example: 2
+        memoryHitRate:
+          type: string
+          description: Memory cache hit rate percentage
+          example: "69.23%"
+        redisHitRate:
+          type: string
+          description: Redis cache hit rate percentage
+          example: "90.00%"
+        memoryFailureRate:
+          type: string
+          description: Memory cache failure rate percentage
+          example: "23.08%"
+        configuredFailureRate:
+          type: string
+          description: Currently configured memory cache failure rate
+          example: "30.0%"
+        memoryCacheKeys:
+          type: integer
+          description: Number of keys in memory cache
+          example: 2
+        memoryCacheStats:
+          type: object
+          description: Detailed memory cache statistics
+          properties:
+            keys:
+              type: integer
+            hits:
+              type: integer
+            misses:
+              type: integer
+            ksize:
+              type: integer
+            vsize:
+              type: integer
+
+    StatsResponse:
+      type: object
+      properties:
+        cache:
+          $ref: '#/components/schemas/CacheStats'
+        dataService:
+          type: object
+          properties:
+            totalRequests:
+              type: integer
+              description: Total requests made to data service
+              example: 2
+        timestamp:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+    PerformanceTestResponse:
+      type: object
+      properties:
+        testResults:
+          type: object
+          properties:
+            totalRequests:
+              type: integer
+              example: 20
+            successfulRequests:
+              type: integer
+              example: 20
+            failedRequests:
+              type: integer
+              example: 0
+            totalTime:
+              type: string
+              example: "150ms"
+            avgResponseTime:
+              type: string
+              example: "5.25ms"
+            requestsPerSecond:
+              type: string
+              example: "133.33"
+            sourceDistribution:
+              type: object
+              description: Distribution of data sources used
+              properties:
+                memory:
+                  type: integer
+                  example: 18
+                redis:
+                  type: integer
+                  example: 2
+                source:
+                  type: integer
+                  example: 0
+        individualResults:
+          type: array
+          items:
+            type: object
+            properties:
+              requestId:
+                type: integer
+                example: 1
+              responseTime:
+                type: integer
+                example: 5
+              source:
+                type: string
+                example: memory
+              success:
+                type: boolean
+                example: true
+        cacheStats:
+          $ref: '#/components/schemas/CacheStats'
+        timestamp:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Internal server error
+        message:
+          type: string
+          example: Failed to fetch data from external source
+        timestamp:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+  examples:
+    FirstRequest:
+      summary: First request (cache miss)
+      value:
+        data:
+          id: "data_1705312200000"
+          timestamp: "2024-01-15T10:30:00.000Z"
+          source: "external_api"
+          requestCount: 1
+          posts: []
+          metadata:
+            totalPosts: 100
+            fetchTime: "2500ms"
+        source: "source"
+        responseTime: 2500
+        totalResponseTime: 2502
+        stats:
+          memoryHits: 0
+          memoryMisses: 1
+          redisHits: 0
+          redisMisses: 1
+          sourceFetches: 1
+        timestamp: "2024-01-15T10:30:00.000Z"
+
+    CachedRequest:
+      summary: Cached request (memory cache hit)
+      value:
+        data:
+          id: "data_1705312200000"
+          timestamp: "2024-01-15T10:30:00.000Z"
+          source: "memory cache"
+          cacheSource: "memory"
+          cachedAt: "2024-01-15T10:30:01.000Z"
+          requestCount: 1
+          posts: []
+          metadata:
+            totalPosts: 100
+            fetchTime: "2500ms"
+        source: "memory"
+        responseTime: 3
+        totalResponseTime: 5
+        stats:
+          memoryHits: 1
+          memoryMisses: 1
+          memoryCacheFailures: 0
+          redisHits: 0
+          redisMisses: 1
+          sourceFetches: 1
+        timestamp: "2024-01-15T10:30:00.000Z"
+
+    RedisCacheRequest:
+      summary: Redis cache hit (memory cache failure simulation)
+      value:
+        data:
+          id: "data_1705312200000"
+          timestamp: "2024-01-15T10:30:00.000Z"
+          source: "redis cache"
+          cacheSource: "redis"
+          cachedAt: "2024-01-15T10:30:01.000Z"
+          requestCount: 1
+          posts: []
+          metadata:
+            totalPosts: 100
+            fetchTime: "2500ms"
+        source: "redis"
+        responseTime: 25
+        totalResponseTime: 28
+        stats:
+          memoryHits: 0
+          memoryMisses: 0
+          memoryCacheFailures: 1
+          redisHits: 1
+          redisMisses: 1
+          sourceFetches: 1
+        timestamp: "2024-01-15T10:30:00.000Z"
